@@ -9,7 +9,7 @@ use crate::users::User;
 use crate::weather_api::{Place, fetch_forecast, find_city};
 
 pub const SEND_HOUR: u32 = 7;
-const RUN_EVERY_MINUTES: u32 = 1;
+const RUN_EVERY_MINUTES: u32 = 10;
 
 /// How the program was started.
 #[derive(Debug, Clone, Copy, PartialEq)]
