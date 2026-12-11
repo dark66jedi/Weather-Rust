@@ -1,67 +1,92 @@
 use anyhow::{Context, Result};
 use chrono::Local;
 
-mod weather_api;
-use weather_api::{fetch_forecast, find_city};
-
 mod email;
-use email::send_email;
-
 mod html;
-use html::{WeatherCodes, build_html};
+mod inbox;
+mod report;
+mod subscriptions;
+mod users;
+mod weather_api;
+
+use html::WeatherCodes;
+use inbox::fetch_requests;
+use report::{Mode, group_by_place, send_group};
+use subscriptions::apply_requests;
+use users::{User, load_users, save_users};
 
 const ENV_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/.env");
 
 // The JSON file is copied into the program when it compiles.
 const WEATHER_CODES_JSON: &str = include_str!("../weather_codes.json");
 
-fn main() -> Result<()> {
-    let client = reqwest::blocking::Client::new();
+/// Sends an immediate forecast to people who just subscribed or changed city.
+fn send_welcome(
+    client: &reqwest::blocking::Client,
+    codes: &WeatherCodes,
+    users: &[User],
+    emails: &[String],
+) {
+    let welcome: Vec<User> = users
+        .iter()
+        .filter(|user| emails.iter().any(|e| e.eq_ignore_ascii_case(&user.email)))
+        .cloned()
+        .collect();
 
+    for group in &group_by_place(client, &welcome) {
+        if let Err(e) = send_group(client, codes, group, Mode::Now) {
+            eprintln!("Welcome forecast failed for {}: {e:#}", group.place.name);
+        }
+    }
+}
+
+fn main() -> Result<()> {
     println!(
         "=========== Log from {} ===========",
         Local::now().format("%Y-%m-%d %H:%M")
     );
 
-    let preview = std::env::args().any(|arg| arg == "--preview");
+    let mode = match std::env::args().nth(1).as_deref() {
+        None => Mode::Scheduled,
+        Some("--now") => Mode::Now,
+        Some("--preview") => Mode::Preview,
+        Some(other) => anyhow::bail!("unknown option '{other}' (use --now or --preview)"),
+    };
 
     let codes: WeatherCodes =
         serde_json::from_str(WEATHER_CODES_JSON).context("weather_codes.json is not valid")?;
 
-    let today = Local::now().date_naive();
-    let tomorrow = today
-        .succ_opt()
-        .context("Could not calculate tomorrow's date")?;
-
     dotenvy::from_path(ENV_FILE).context("could not read the .env file")?;
 
-    let country = std::env::var("COUNTRY").ok();
-    let city = std::env::var("CITY").context("CITY is not set in .env")?;
+    let client = reqwest::blocking::Client::new();
+    let mut users = load_users()?;
 
-    let place = find_city(&client, &city, country.as_deref())?;
-    let location = format!("{}, {}", place.name, place.country);
-    println!(
-        "Forecast for {location} ({}, {})",
-        place.latitude, place.longitude
-    );
+    // Handle subscribe / unsubscribe / change-city emails first.
+    // (Not in preview mode: a preview shouldn't change anything.)
+    if mode != Mode::Preview {
+        match fetch_requests() {
+            Ok(requests) => {
+                println!("{} request(s) in the inbox", requests.len());
+                for request in &requests {
+                    println!("  {request:?}");
+                }
+                let changes = apply_requests(&client, &mut users, requests);
+                if changes.changed {
+                    save_users(&users)?;
+                }
+                send_welcome(&client, &codes, &users, &changes.welcome);
+            }
+            Err(e) => eprintln!("Could not check the inbox: {e:#}"),
+        }
+    }
 
-    let forecast = fetch_forecast(&client, &place, today, tomorrow)?;
-    let (html, icons) = build_html(&forecast, &codes, &location, today, tomorrow);
+    let groups = group_by_place(&client, &users);
+    println!("{} user(s) in {} place(s)", users.len(), groups.len());
 
-    if preview {
-        let html = html.replace("src=\"cid:", "src=\"icons_png/");
-        std::fs::write("preview.html", html).context("could not write preview.html")?;
-        println!("Wrote preview.html");
-    } else {
-        let subject = format!(
-            "Weather {}: {:.0}° / {:.0}°, {}% rain",
-            today.format("%a %-d %b"),
-            forecast.daily.max_temp[0],
-            forecast.daily.min_temp[0],
-            forecast.daily.max_rain_chance[0],
-        );
-        send_email(&subject, html, &icons)?;
-        println!("Email sent");
+    for group in &groups {
+        if let Err(e) = send_group(&client, &codes, group, mode) {
+            eprintln!("Failed for {}: {e:#}", group.place.name);
+        }
     }
 
     Ok(())

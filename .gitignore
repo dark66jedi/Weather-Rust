@@ -1,4 +1,5 @@
 /target
 .env
-preview.html
+preview*.html
 weather.log
+users.json

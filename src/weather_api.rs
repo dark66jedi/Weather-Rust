@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
+use chrono_tz::Tz;
 use serde::Deserialize;
 
 const API_URL: &str = "https://api.open-meteo.com/v1/forecast";
@@ -13,12 +14,24 @@ struct GeocodingResponse {
 
 #[derive(Debug, Deserialize)]
 pub struct Place {
+    pub id: u64,
     pub name: String,
     #[serde(default)]
     pub country: String,
     pub latitude: f64,
     pub longitude: f64,
     timezone: String,
+}
+
+impl Place {
+    /// The current date and time at this place.
+    pub fn local_now(&self) -> Result<DateTime<Tz>> {
+        let tz: Tz = self
+            .timezone
+            .parse()
+            .with_context(|| format!("unknown time zone '{}'", self.timezone))?;
+        Ok(Utc::now().with_timezone(&tz))
+    }
 }
 
 #[derive(Debug, Deserialize)]

@@ -1,17 +1,31 @@
 use anyhow::{Context, Result};
 use lettre::message::header::ContentType;
-use lettre::message::{Attachment, MultiPart, SinglePart};
+use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{Message, SmtpTransport, Transport};
 use std::collections::BTreeSet;
 
 const ICON_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/icons_png");
 
-pub fn send_email(subject: &str, html: String, icons: &BTreeSet<String>) -> Result<()> {
+/// Logs in to Gmail. Returns the connection and our own address.
+fn connect() -> Result<(SmtpTransport, Mailbox)> {
     let address = std::env::var("GMAIL_ADDRESS").context("GMAIL_ADDRESS is not set")?;
     let password = std::env::var("GMAIL_APP_PASSWORD").context("GMAIL_APP_PASSWORD is not set")?;
-    let receiver_address =
-        std::env::var("RECEIVER_ADDRESS").context("RECEIVER_ADDRESS is not set")?;
+
+    let from: Mailbox = address
+        .parse()
+        .context("GMAIL_ADDRESS is not a valid email address")?;
+
+    let mailer = SmtpTransport::relay("smtp.gmail.com")
+        .context("could not set up the Gmail connection")?
+        .credentials(Credentials::new(address, password))
+        .build();
+
+    Ok((mailer, from))
+}
+
+pub fn send_email(to: &str, subject: &str, html: String, icons: &BTreeSet<String>) -> Result<()> {
+    let (mailer, from) = connect()?;
 
     let mut body = MultiPart::related().singlepart(SinglePart::html(html));
 
@@ -26,22 +40,33 @@ pub fn send_email(subject: &str, html: String, icons: &BTreeSet<String>) -> Resu
     }
 
     let email = Message::builder()
-        .from(
-            address
-                .parse()
-                .context("GMAIL_ADDRESS is not a valid email address")?,
-        )
-        .to(receiver_address
+        .from(from)
+        .to(to
             .parse()
-            .context("RECEIVER_ADDRESS is not a valid email address")?)
+            .with_context(|| format!("'{to}' is not a valid email address"))?)
         .subject(subject)
         .multipart(body)
         .context("could not build the email")?;
 
-    let mailer = SmtpTransport::relay("smtp.gmail.com")
-        .context("could not set up the Gmail connection")?
-        .credentials(Credentials::new(address, password))
-        .build();
+    mailer
+        .send(&email)
+        .context("Gmail refused to send the email")?;
+    Ok(())
+}
+
+/// Sends a short plain-text email (confirmations).
+pub fn send_text_email(to: &str, subject: &str, text: &str) -> Result<()> {
+    let (mailer, from) = connect()?;
+
+    let email = Message::builder()
+        .from(from)
+        .to(to
+            .parse()
+            .with_context(|| format!("'{to}' is not a valid email address"))?)
+        .subject(subject)
+        .header(ContentType::TEXT_PLAIN)
+        .body(text.to_string())
+        .context("could not build the email")?;
 
     mailer
         .send(&email)

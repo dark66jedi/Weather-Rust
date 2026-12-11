@@ -36,6 +36,7 @@ pub fn build_html(
     forecast: &Forecast,
     codes: &WeatherCodes,
     location: &str,
+    start_hour: u32,
     today: NaiveDate,
     tomorrow: NaiveDate,
 ) -> (String, BTreeSet<String>) {
@@ -70,9 +71,9 @@ pub fn build_html(
         rain = d.max_rain_chance[0],
     ));
 
-    // ---- One row per hour, from 9am today to 9am tomorrow ----
-    let start = format!("{today}T09:00");
-    let end = format!("{tomorrow}T09:00");
+    // ---- One row per hour, from start_hour today to start_hour tomorrow ----
+    let start = format!("{today}T{start_hour:02}:00");
+    let end = format!("{tomorrow}T{start_hour:02}:00");
 
     html.push_str(&day_heading("Today"));
 

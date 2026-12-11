@@ -7,8 +7,11 @@ default-run = "weather-rust"
 [dependencies]
 anyhow = "1.0.105"
 chrono = "0.4.45"
+chrono-tz = "0.10.4"
 dotenvy = "0.15.7"
+imap = "3.0.0-alpha.15"
 lettre = "0.11.26"
+mail-parser = "1.0.4"
 reqwest = { version = "0.13.5", features = ["blocking", "json", "query"] }
 resvg = "0.51.0"
 serde = { version = "1.0.229", features = ["derive"] }
